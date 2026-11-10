@@ -39,12 +39,15 @@ FetchContent_Declare(stb
 )
 FetchContent_MakeAvailable(stb)
 
+
 # 4. OpenGL
 find_package(OpenGL REQUIRED)
 
 # 5. Plik wykonywalny
 add_executable(Grafika src/main.cpp
         src/FileDialog.cpp)
+
+target_include_directories(Grafika PRIVATE ${stb_SOURCE_DIR})
 
 target_link_libraries(Grafika PRIVATE
     sfml-graphics
