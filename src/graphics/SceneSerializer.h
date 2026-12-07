@@ -4,10 +4,10 @@
 #include <string>
 #include <fstream>
 #include <sstream>
-#include "Shape.h"
-#include "Rectangle.h"
-#include "Circle.h"
-#include "Line.h"
+#include "shapes/Shape.h"
+#include "shapes/Rectangle.h"
+#include "shapes/Circle.h"
+#include "shapes/Line.h"
 
 class SceneSerializer {
 public:

@@ -33,6 +33,8 @@ FetchContent_Declare(ImGui-SFML
 )
 FetchContent_MakeAvailable(ImGui-SFML)
 
+
+# 4. stb
 FetchContent_Declare(stb
     GIT_REPOSITORY https://github.com/nothings/stb.git
     GIT_TAG master
@@ -40,14 +42,20 @@ FetchContent_Declare(stb
 FetchContent_MakeAvailable(stb)
 
 
-# 4. OpenGL
+# 5. OpenG
 find_package(OpenGL REQUIRED)
 
-# 5. Plik wykonywalny
-add_executable(Grafika src/main.cpp
-        src/FileDialog.cpp)
+# 6. Plik wykonywalny
+add_executable(Grafika
+    src/main.cpp
+    src/core/FileDialog.cpp
+    src/tabs/VectorEditorTab.cpp
+)
 
-target_include_directories(Grafika PRIVATE ${stb_SOURCE_DIR})
+target_include_directories(Grafika PRIVATE 
+    ${stb_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
 
 target_link_libraries(Grafika PRIVATE
     sfml-graphics
