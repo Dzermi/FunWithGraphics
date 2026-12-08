@@ -4,15 +4,8 @@
 
 #include <vector>
 #include <memory>
-#include <string>
-#include <cstring>
-#include <algorithm>
-#include <format>
 
-
-#include "core/FileDialog.h"
-#include "graphics/RasterImage.h"
-#include "graphics/PpmLoader.h"
+#include "tabs/RasterViewerTab.h"
 #include "tabs/VectorEditorTab.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -21,35 +14,23 @@
 int main() {
     sf::ContextSettings settings;
     settings.antialiasingLevel = 8;
-    sf::RenderWindow window(sf::VideoMode(1250, 800), "Edytor Graficzny - Wektory oraz Formaty PPM/JPEG", sf::Style::Default, settings);
+    sf::RenderWindow window(sf::VideoMode(1250, 800), "Edytor Graficzny", sf::Style::Default, settings);
     window.setFramerateLimit(60);
 
     if (!ImGui::SFML::Init(window)) {
         return -1;
     }
 
-    // Instancja modułu edytora wektorowego
-    VectorEditorTab vectorTab;
-    vectorTab.Init();
+    // Polimorficzna kolekcja zakładek aplikacji
+    std::vector<std::unique_ptr<ITab>> tabs;
+    tabs.push_back(std::make_unique<RasterViewerTab>());
+    tabs.push_back(std::make_unique<VectorEditorTab>());
 
-    // --- STAN DLA PRZEGLĄDARKI PPM / JPEG ---
-    RasterImage currentRaster;
-    sf::Texture rasterTexture;
-    sf::Sprite rasterSprite;
-    bool hasRasterLoaded = false;
-    char ppmPathBuffer[256] = "test_p3.ppm";
-    std::string ppmStatusMessage = "";
-    bool ppmLoadError = false;
-    int jpegQuality = 90;
+    for (auto& tab : tabs) {
+        tab->Init();
+    }
 
-    // --- STAN ZOOM I PRZESUWANIA (KAMERA) ---
-    sf::View defaultView = window.getDefaultView();
-    sf::View imageView = window.getDefaultView();
-    float zoomLevel = 1.0f;
-    bool isPanning = false;
-    sf::Vector2i panStartPixelPos;
-
-    int activeTab = 0; // 0 = Obrazy (PPM/JPEG), 1 = Wektory
+    size_t activeTabIndex = 0;
     sf::Clock deltaClock;
 
     while (window.isOpen()) {
@@ -62,52 +43,18 @@ int main() {
             }
 
             if (event.type == sf::Event::Resized) {
-                defaultView.setSize(static_cast<float>(event.size.width), static_cast<float>(event.size.height));
-                defaultView.setCenter(event.size.width / 2.f, event.size.height / 2.f);
-                imageView.setSize(static_cast<float>(event.size.width) * zoomLevel, static_cast<float>(event.size.height) * zoomLevel);
+                auto* rasterTab = dynamic_cast<RasterViewerTab*>(tabs[0].get());
+                if (rasterTab) {
+                    rasterTab->HandleResize(window.getSize());
+                }
             }
 
             if (ImGui::GetIO().WantCaptureMouse) {
                 continue;
             }
 
-            // Przekazanie zdarzenia do aktywnej zakładki
-            if (activeTab == 0 && hasRasterLoaded) {
-                if (event.type == sf::Event::MouseWheelScrolled && event.mouseWheelScroll.wheel == sf::Mouse::VerticalWheel) {
-                    float delta = event.mouseWheelScroll.delta;
-                    sf::Vector2i mousePixel(event.mouseWheelScroll.x, event.mouseWheelScroll.y);
-                    sf::Vector2f beforeZoomWorld = window.mapPixelToCoords(mousePixel, imageView);
-
-                    float zoomFactor = (delta > 0) ? 0.85f : 1.15f;
-                    zoomLevel *= zoomFactor;
-                    zoomLevel = std::clamp(zoomLevel, 0.005f, 10.0f);
-
-                    imageView.setSize(window.getSize().x * zoomLevel, window.getSize().y * zoomLevel);
-
-                    sf::Vector2f afterZoomWorld = window.mapPixelToCoords(mousePixel, imageView);
-                    imageView.move(beforeZoomWorld - afterZoomWorld);
-                }
-
-                if (event.type == sf::Event::MouseButtonPressed && 
-                   (event.mouseButton.button == sf::Mouse::Right || event.mouseButton.button == sf::Mouse::Middle)) {
-                    isPanning = true;
-                    panStartPixelPos = sf::Vector2i(event.mouseButton.x, event.mouseButton.y);
-                }
-
-                if (event.type == sf::Event::MouseButtonReleased && 
-                   (event.mouseButton.button == sf::Mouse::Right || event.mouseButton.button == sf::Mouse::Middle)) {
-                    isPanning = false;
-                }
-
-                if (event.type == sf::Event::MouseMoved && isPanning) {
-                    sf::Vector2i currentPixelPos(event.mouseMove.x, event.mouseMove.y);
-                    sf::Vector2f delta = window.mapPixelToCoords(panStartPixelPos, imageView) - 
-                                         window.mapPixelToCoords(currentPixelPos, imageView);
-                    imageView.move(delta);
-                    panStartPixelPos = currentPixelPos;
-                }
-            } else if (activeTab == 1) {
-                vectorTab.ProcessEvent(event, window);
+            if (activeTabIndex < tabs.size()) {
+                tabs[activeTabIndex]->ProcessEvent(event, window);
             }
         }
 
@@ -119,140 +66,15 @@ int main() {
         ImGui::Begin("Sterowanie Projektem");
 
         if (ImGui::BeginTabBar("MainTabs")) {
-            // ==================== ZAKŁADKA 1: OBRAZY PPM / JPEG ====================
             if (ImGui::BeginTabItem("Formaty PPM / JPEG")) {
-                activeTab = 0;
-
-                ImGui::Text("Wczytywanie obrazu (PPM P3/P6 lub JPEG):");
-                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 110.f);
-                ImGui::InputText("##ppmPath", ppmPathBuffer, sizeof(ppmPathBuffer));
-
-                ImGui::SameLine();
-                if (ImGui::Button("Przegladaj...")) {
-                    std::string selected = FileDialog::OpenFile(
-                        "Obrazy PPM i JPEG (*.ppm;*.jpg;*.jpeg)\0*.ppm;*.jpg;*.jpeg\0"
-                        "Pliki PPM (*.ppm)\0*.ppm\0"
-                        "Pliki JPEG (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0"
-                        "Wszystkie pliki (*.*)\0*.*\0"
-                    );
-                    if (!selected.empty()) {
-                        std::strncpy(ppmPathBuffer, selected.c_str(), sizeof(ppmPathBuffer) - 1);
-                        ppmPathBuffer[sizeof(ppmPathBuffer) - 1] = '\0';
-                    }
-                }
-
-                if (ImGui::Button("Wczytaj obraz (PPM / JPG)", ImVec2(-1, 0))) {
-                    std::string pathStr(ppmPathBuffer);
-                    std::string ext = "";
-                    size_t dotPos = pathStr.find_last_of('.');
-                    if (dotPos != std::string::npos) {
-                        ext = pathStr.substr(dotPos);
-                        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-                    }
-
-                    std::string err = "";
-                    if (ext == ".ppm") {
-                        err = PpmLoader::Load(pathStr, currentRaster);
-                    } else if (ext == ".jpg" || ext == ".jpeg") {
-                        sf::Image sfImg;
-                        if (!sfImg.loadFromFile(pathStr)) {
-                            err = "Blad: Nie udalo sie wczytac pliku JPEG (uszkodzony plik lub bledny format).";
-                        } else {
-                            currentRaster.width = static_cast<int>(sfImg.getSize().x);
-                            currentRaster.height = static_cast<int>(sfImg.getSize().y);
-                            currentRaster.maxColorValue = 255;
-                            const uint8_t* ptr = sfImg.getPixelsPtr();
-                            currentRaster.pixels.assign(ptr, ptr + (currentRaster.width * currentRaster.height * 4));
-                        }
-                    } else {
-                        err = "Blad: Nieobslugiwany format pliku (" + ext + "). Wybierz .ppm lub .jpg/.jpeg.";
-                    }
-
-                    if (err.empty() && currentRaster.isValid()) {
-                        ppmLoadError = false;
-                        ppmStatusMessage = "Zaladowano: " + std::to_string(currentRaster.width) + "x" +
-                                           std::to_string(currentRaster.height) + 
-                                           " (MaxVal: " + std::to_string(currentRaster.maxColorValue) + ")";
-
-                        if (rasterTexture.create(currentRaster.width, currentRaster.height)) {
-                            rasterTexture.update(currentRaster.pixels.data());
-                            rasterSprite.setTexture(rasterTexture, true);
-                            rasterSprite.setPosition(0.f, 0.f);
-                            hasRasterLoaded = true;
-
-                            zoomLevel = 1.0f;
-                            imageView.setSize(window.getSize().x, window.getSize().y);
-                            imageView.setCenter(currentRaster.width / 2.f, currentRaster.height / 2.f);
-                        }
-                    } else {
-                        ppmLoadError = true;
-                        ppmStatusMessage = err.empty() ? "Blad: Nieznany blad wczytywania." : err;
-                        hasRasterLoaded = false;
-                    }
-                }
-
-                ImGui::Separator();
-
-                if (!ppmStatusMessage.empty()) {
-                    if (ppmLoadError) {
-                        ImGui::TextColored(ImVec4(1.f, 0.3f, 0.3f, 1.f), "%s", ppmStatusMessage.c_str());
-                    } else {
-                        ImGui::TextColored(ImVec4(0.3f, 1.f, 0.4f, 1.f), "%s", ppmStatusMessage.c_str());
-                    }
-                }
-
-                if (hasRasterLoaded) {
-                    ImGui::Spacing();
-                    ImGui::Text("Nawigacja i inspekcja:");
-                    ImGui::BulletText("Kolko myszy: Zoom (przyblizenie)");
-                    ImGui::BulletText("Prawy przycisk myszy: Przesuwanie");
-                    ImGui::BulletText("Skala podgladu: %.1f%%", (1.0f / zoomLevel) * 100.f);
-
-                    if (ImGui::Button("Reset widoku kamery", ImVec2(-1, 0))) {
-                        zoomLevel = 1.0f;
-                        imageView.setSize(window.getSize().x, window.getSize().y);
-                        imageView.setCenter(currentRaster.width / 2.f, currentRaster.height / 2.f);
-                    }
-
-                    ImGui::Separator();
-
-                    ImGui::Text("Eksport do formatu JPEG:");
-                    ImGui::SliderInt("Jakosc (kompresja)", &jpegQuality, 1, 100, "%d%%");
-
-                    if (ImGui::Button("Zapisz jako JPEG...", ImVec2(-1, 0))) {
-                        std::string savePath = FileDialog::SaveFile("Plik JPEG (*.jpg)\0*.jpg\0");
-                        if (!savePath.empty()) {
-                            if (savePath.find(".jpg") == std::string::npos && savePath.find(".jpeg") == std::string::npos) {
-                                savePath += ".jpg";
-                            }
-
-                            int success = stbi_write_jpg(
-                                savePath.c_str(),
-                                currentRaster.width,
-                                currentRaster.height,
-                                4,
-                                currentRaster.pixels.data(),
-                                jpegQuality
-                            );
-
-                            if (success) {
-                                ppmStatusMessage = "Zapisano JPEG: " + savePath;
-                                ppmLoadError = false;
-                            } else {
-                                ppmStatusMessage = "Blad zapisu pliku JPEG!";
-                                ppmLoadError = true;
-                            }
-                        }
-                    }
-                }
-
+                activeTabIndex = 0;
+                tabs[0]->RenderUI();
                 ImGui::EndTabItem();
             }
 
-            // ==================== ZAKŁADKA 2: EDYTOR WEKTOROWY ====================
             if (ImGui::BeginTabItem("Edytor Wektorowy")) {
-                activeTab = 1;
-                vectorTab.RenderUI();
+                activeTabIndex = 1;
+                tabs[1]->RenderUI();
                 ImGui::EndTabItem();
             }
 
@@ -261,61 +83,11 @@ int main() {
 
         ImGui::End();
 
-        // --- RENDEROWANIE ---
+        // RENDEROWANIE
         window.clear(sf::Color(25, 25, 25));
 
-        if (activeTab == 0 && hasRasterLoaded) {
-            window.setView(imageView);
-            window.draw(rasterSprite);
-
-            sf::Vector2f topLeft = window.mapPixelToCoords(sf::Vector2i(0, 0), imageView);
-            sf::Vector2f bottomRight = window.mapPixelToCoords(sf::Vector2i(window.getSize().x, window.getSize().y), imageView);
-
-            int startX = std::max(0, static_cast<int>(std::floor(topLeft.x)));
-            int endX = std::min(currentRaster.width, static_cast<int>(std::ceil(bottomRight.x)));
-            int startY = std::max(0, static_cast<int>(std::floor(topLeft.y)));
-            int endY = std::min(currentRaster.height, static_cast<int>(std::ceil(bottomRight.y)));
-
-            sf::Vector2i screenP0 = window.mapCoordsToPixel(sf::Vector2f(0.f, 0.f), imageView);
-            sf::Vector2i screenP1 = window.mapCoordsToPixel(sf::Vector2f(1.f, 1.f), imageView);
-            float pixelScreenSize = static_cast<float>(screenP1.x - screenP0.x);
-
-            if (pixelScreenSize >= 45.f) {
-                ImDrawList* drawList = ImGui::GetForegroundDrawList();
-
-                for (int y = startY; y < endY; ++y) {
-                    for (int x = startX; x < endX; ++x) {
-                        sf::Vector2i pTopLeft = window.mapCoordsToPixel(sf::Vector2f(static_cast<float>(x), static_cast<float>(y)), imageView);
-                        sf::Vector2i pBottomRight = window.mapCoordsToPixel(sf::Vector2f(static_cast<float>(x + 1), static_cast<float>(y + 1)), imageView);
-
-                        drawList->AddRect(
-                            ImVec2(static_cast<float>(pTopLeft.x), static_cast<float>(pTopLeft.y)),
-                            ImVec2(static_cast<float>(pBottomRight.x), static_cast<float>(pBottomRight.y)),
-                            IM_COL32(0, 0, 0, 100)
-                        );
-
-                        sf::Color c = currentRaster.getPixel(x, y);
-                        float luminance = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
-                        ImU32 textColor = (luminance > 140.f) ? IM_COL32(0, 0, 0, 255) : IM_COL32(255, 255, 255, 255);
-
-                        std::string rStr = std::format("R:{}", c.r);
-                        std::string gStr = std::format("G:{}", c.g);
-                        std::string bStr = std::format("B:{}", c.b);
-
-                        float textStartX = static_cast<float>(pTopLeft.x) + 4.f;
-                        float textStartY = static_cast<float>(pTopLeft.y) + 4.f;
-
-                        drawList->AddText(ImVec2(textStartX, textStartY), textColor, rStr.c_str());
-                        drawList->AddText(ImVec2(textStartX, textStartY + 14.f), textColor, gStr.c_str());
-                        drawList->AddText(ImVec2(textStartX, textStartY + 28.f), textColor, bStr.c_str());
-                    }
-                }
-            }
-
-            window.setView(defaultView);
-        } else if (activeTab == 1) {
-            window.setView(defaultView);
-            vectorTab.RenderScene(window);
+        if (activeTabIndex < tabs.size()) {
+            tabs[activeTabIndex]->RenderScene(window);
         }
 
         ImGui::SFML::Render(window);
