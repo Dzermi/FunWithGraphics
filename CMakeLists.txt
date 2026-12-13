@@ -51,6 +51,7 @@ add_executable(Grafika
     src/core/FileDialog.cpp
     src/tabs/VectorEditorTab.cpp
     src/tabs/RasterViewerTab.cpp
+    src/tabs/ColorSpacesTab.cpp
 )
 
 target_include_directories(Grafika PRIVATE 

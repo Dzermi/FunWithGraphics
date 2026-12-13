@@ -7,6 +7,7 @@
 
 #include "tabs/RasterViewerTab.h"
 #include "tabs/VectorEditorTab.h"
+#include "tabs/ColorSpacesTab.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
@@ -25,6 +26,8 @@ int main() {
     std::vector<std::unique_ptr<ITab>> tabs;
     tabs.push_back(std::make_unique<RasterViewerTab>());
     tabs.push_back(std::make_unique<VectorEditorTab>());
+    tabs.push_back(std::make_unique<ColorSpacesTab>());
+    
 
     for (auto& tab : tabs) {
         tab->Init();
@@ -77,6 +80,13 @@ int main() {
                 tabs[1]->RenderUI();
                 ImGui::EndTabItem();
             }
+
+            if(ImGui::BeginTabItem("Przestrzenie Barw")) {
+                activeTabIndex = 2;
+                tabs[2]->RenderUI();
+                ImGui::EndTabItem();
+            }
+
 
             ImGui::EndTabBar();
         }
